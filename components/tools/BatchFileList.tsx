@@ -10,6 +10,10 @@
 // Re-run: the parent owns the processing options and passes them into
 // `process`; bumping `runToken` reprocesses every file with the latest options
 // (so a 50-file batch isn't re-run on every slider tick — only on demand).
+//
+// A `process` fn may return one output or several (PDF → images yields a file
+// per page). Multi-output rows download as their own .zip; "Download all"
+// always flattens every output into a single .zip.
 // ─────────────────────────────────────────────────────────────────────────
 
 import { useEffect, useRef, useState } from "react";
@@ -25,9 +29,10 @@ type Status = "queued" | "processing" | "done" | "error";
 interface Row {
   file: File;
   status: Status;
-  out?: BatchOutput;
+  outs?: BatchOutput[];
   outSize?: number;
   error?: string;
+  note?: string;
 }
 
 function fmt(n: number): string {
@@ -50,7 +55,8 @@ export default function BatchFileList({
   onClear,
 }: {
   files: File[];
-  process: (file: File) => Promise<BatchOutput>;
+  /** `report` surfaces progress on the file's own row — for slow engines (OCR, qpdf). */
+  process: (file: File, report: (text: string) => void) => Promise<BatchOutput | BatchOutput[]>;
   zipName: string;
   runToken?: number;
   showSavings?: boolean;
@@ -66,15 +72,22 @@ export default function BatchFileList({
     (async () => {
       for (let i = 0; i < files.length; i++) {
         if (cancelled) return;
-        setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, status: "processing" } : r)));
+        setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, status: "processing", note: undefined } : r)));
         try {
-          const out = await processRef.current(files[i]);
+          const report = (text: string) => {
+            if (!cancelled) setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, note: text } : r)));
+          };
+          const result = await processRef.current(files[i], report);
           if (cancelled) return;
-          setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, status: "done", out, outSize: out.blob.size } : r)));
+          const outs = Array.isArray(result) ? result : [result];
+          const outSize = outs.reduce((n, o) => n + o.blob.size, 0);
+          setRows((prev) =>
+            prev.map((r, idx) => (idx === i ? { ...r, status: "done", outs, outSize, note: undefined } : r))
+          );
         } catch (err) {
           if (cancelled) return;
           const message = err instanceof Error ? err.message : "Could not process this file.";
-          setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, status: "error", error: message } : r)));
+          setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, status: "error", error: message, note: undefined } : r)));
         }
       }
     })();
@@ -83,22 +96,30 @@ export default function BatchFileList({
     };
   }, [files, runToken]);
 
-  const done = rows.filter((r) => r.status === "done" && r.out);
+  const done = rows.filter((r) => r.status === "done" && r.outs?.length);
   const active = rows.some((r) => r.status === "processing" || r.status === "queued");
+  const outCount = done.reduce((n, r) => n + r.outs!.length, 0);
 
-  function downloadOne(r: Row) {
-    if (!r.out) return;
-    const url = URL.createObjectURL(r.out.blob);
+  async function downloadOne(r: Row) {
+    if (!r.outs?.length) return;
+    // A row that produced many files (one per page) downloads as its own .zip.
+    if (r.outs.length > 1) {
+      const base = r.file.name.replace(/\.[^.]+$/, "");
+      await downloadAsZip(r.outs.map((o) => ({ name: o.name, data: o.blob })), base);
+      return;
+    }
+    const url = URL.createObjectURL(r.outs[0].blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = r.out.name;
+    a.download = r.outs[0].name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function downloadAll() {
     if (done.length === 0) return;
-    await downloadAsZip(done.map((r) => ({ name: r.out!.name, data: r.out!.blob })), zipName);
+    const entries = done.flatMap((r) => r.outs!.map((o) => ({ name: o.name, data: o.blob })));
+    await downloadAsZip(entries, zipName);
   }
 
   return (
@@ -109,7 +130,7 @@ export default function BatchFileList({
         </span>
         <div className="batch-actions">
           <button type="button" className="btn" onClick={downloadAll} disabled={done.length === 0}>
-            ⬇ Download all ({done.length}) .zip
+            ⬇ Download all ({outCount}) .zip
           </button>
           {onClear && (
             <button type="button" className="btn secondary" onClick={onClear} disabled={active}>
@@ -127,6 +148,7 @@ export default function BatchFileList({
               {r.status === "done" && r.outSize != null ? (
                 <>
                   {fmt(r.file.size)} → {fmt(r.outSize)}
+                  {r.outs!.length > 1 && <span className="batch-count"> ({r.outs!.length} files)</span>}
                   {showSavings && r.file.size > 0 && (
                     <span className="batch-saved"> −{Math.max(0, saved(r.file.size, r.outSize))}%</span>
                   )}
@@ -137,10 +159,12 @@ export default function BatchFileList({
             </span>
             <span className="batch-status">
               {r.status === "queued" && "Queued"}
-              {r.status === "processing" && "Working…"}
+              {r.status === "processing" && (r.note || "Working…")}
               {r.status === "error" && <span className="batch-err" title={r.error}>Failed</span>}
               {r.status === "done" && (
-                <button type="button" className="batch-dl" onClick={() => downloadOne(r)}>Download</button>
+                <button type="button" className="batch-dl" onClick={() => downloadOne(r)}>
+                  {r.outs!.length > 1 ? "Download .zip" : "Download"}
+                </button>
               )}
             </span>
           </li>

@@ -1,31 +1,45 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import BatchFileList, { type BatchOutput } from "@/components/tools/BatchFileList";
+import { extractText } from "@/lib/pdfjs";
 
-export default function PdfToWord() {
-  const [file, setFile] = useState<File | null>(null);
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+export default function PdfToWord({ initialFiles }: { initialFiles?: File[] }) {
+  const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [url, setUrl] = useState<string | null>(null);
 
+  const file = files.length === 1 ? files[0] : null;
+  const batch = files.length > 1;
+
+  function selectFiles(list: File[]) {
+    const pdfs = list.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+    if (!pdfs.length) return;
+    setFiles(pdfs);
+    setError(null);
+    setUrl(null);
+    if (pdfs.length === 1) run(pdfs[0]);
+  }
+
+  useEffect(() => {
+    if (initialFiles?.length) selectFiles(initialFiles);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFiles]);
+
+  async function toDocx(f: File, onPage?: (p: number, total: number) => void): Promise<Blob> {
+    const text = await extractText(f, onPage);
+    const docx = buildSimpleDocx(text);
+    return new Blob([docx as unknown as BlobPart], { type: DOCX_MIME });
+  }
+
   async function run(f: File) {
     setBusy(true); setError(null); setUrl(null); setStatus("Reading PDF…");
     try {
-      const pdfjs: any = await import("pdfjs-dist");
-      const data = new Uint8Array(await f.arrayBuffer());
-      const pdf = await pdfjs.getDocument({ data }).promise;
-      let text = "";
-
-      for (let i = 1; i <= pdf.numPages; i++) {
-        setStatus(`Processing page ${i} of ${pdf.numPages}…`);
-        const page = await pdf.getPage(i);
-        const content = await page.getTextContent();
-        text += content.items.map((item: any) => item.str || "").join(" ") + "\n\n";
-      }
-
-      const docx = buildSimpleDocx(text);
-      const blob = new Blob([docx as unknown as BlobPart], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+      const blob = await toDocx(f, (i, total) => setStatus(`Processing page ${i} of ${total}…`));
       setUrl(URL.createObjectURL(blob));
       setStatus("");
     } catch (err) {
@@ -34,25 +48,55 @@ export default function PdfToWord() {
     } finally { setBusy(false); }
   }
 
-  function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    if (f) { setFile(f); run(f); }
-  }
+  const processBatch = useCallback(
+    async (f: File, report: (s: string) => void): Promise<BatchOutput> => ({
+      blob: await toDocx(f, (p, total) => report(`Page ${p}/${total}`)),
+      name: `${f.name.replace(/\.pdf$/i, "")}.docx`,
+    }),
+    []
+  );
 
   return (
     <div>
       <div className="field">
-        <label>Choose a PDF file with selectable text</label>
-        <input type="file" accept="application/pdf" onChange={onFile} className="input" disabled={busy} />
+        <label>Choose PDF file(s) with selectable text</label>
+        <input
+          type="file"
+          accept="application/pdf"
+          multiple
+          onChange={(e) => selectFiles(Array.from(e.target.files ?? []))}
+          className="input"
+          disabled={busy}
+        />
       </div>
-      {busy && <p style={{ color: "var(--muted)" }}>{status}</p>}
-      {error && <p style={{ color: "#ff6b6b" }}>{error}</p>}
-      {url && (
-        <div style={{ marginTop: 16 }}>
-          <a className="btn" href={url} download={file?.name?.replace(/\.pdf$/i, "") + ".docx"} style={{ display: "inline-flex" }}>⬇ Download Word document</a>
-        </div>
+
+      {batch ? (
+        <>
+          <p style={{ color: "var(--muted)", fontSize: ".85rem", marginBottom: 4 }}>
+            {files.length} PDFs — each one becomes its own .docx. Download them individually or
+            grab the whole set as a .zip.
+          </p>
+          <BatchFileList
+            files={files}
+            process={processBatch}
+            zipName="converted-docs"
+            showSavings={false}
+            onClear={() => setFiles([])}
+          />
+        </>
+      ) : (
+        <>
+          {busy && <p style={{ color: "var(--muted)" }}>{status}</p>}
+          {url && (
+            <div style={{ marginTop: 16 }}>
+              <a className="btn" href={url} download={`${file?.name.replace(/\.pdf$/i, "") ?? "document"}.docx`} style={{ display: "inline-flex" }}>⬇ Download Word document</a>
+            </div>
+          )}
+        </>
       )}
-      <p className="privacy-note">🔒 Runs in your browser — your PDF never leaves your device. Works with selectable text PDFs only.</p>
+
+      {error && <p style={{ color: "#ff6b6b" }}>{error}</p>}
+      <p className="privacy-note">🔒 Runs in your browser — your PDFs never leave your device. Works with selectable text PDFs only.</p>
     </div>
   );
 }

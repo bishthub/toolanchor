@@ -1,79 +1,68 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { PDFDocument } from "pdf-lib";
+import BatchFileList, { type BatchOutput } from "@/components/tools/BatchFileList";
+import { parseRanges, isRangeSpecValid } from "@/lib/pageRanges";
 
-/** Parse "1-3, 5, 8-10" → zero-based, de-duplicated, in-order page indices. */
-function parseRanges(input: string, pageCount: number): number[] {
-  const out: number[] = [];
-  const seen = new Set<number>();
-  for (const part of input.split(",")) {
-    const chunk = part.trim();
-    if (!chunk) continue;
-    const m = chunk.match(/^(\d+)\s*-\s*(\d+)$/);
-    if (m) {
-      let [a, b] = [parseInt(m[1], 10), parseInt(m[2], 10)];
-      if (a > b) [a, b] = [b, a];
-      for (let p = a; p <= b; p++) addPage(p);
-    } else if (/^\d+$/.test(chunk)) {
-      addPage(parseInt(chunk, 10));
-    }
-  }
-  function addPage(p: number) {
-    if (p >= 1 && p <= pageCount && !seen.has(p)) {
-      seen.add(p);
-      out.push(p - 1);
-    }
-  }
-  return out;
+/** Copy the pages named by `spec` out of one PDF into a new document. */
+async function extractPages(file: File, spec: string): Promise<Blob> {
+  const src = await PDFDocument.load(await file.arrayBuffer());
+  const indices = parseRanges(spec, src.getPageCount());
+  if (!indices.length) throw new Error(`No pages in range (file has ${src.getPageCount()})`);
+  const out = await PDFDocument.create();
+  const pages = await out.copyPages(src, indices);
+  pages.forEach((p) => out.addPage(p));
+  const bytes = await out.save();
+  return new Blob([bytes.slice().buffer], { type: "application/pdf" });
 }
 
 export default function SplitPdf({ initialFiles }: { initialFiles?: File[] }) {
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [pageCount, setPageCount] = useState<number | null>(null);
   const [ranges, setRanges] = useState("");
   const [busy, setBusy] = useState(false);
+  const [runToken, setRunToken] = useState(0);
+  const [started, setStarted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadFile(f: File | null) {
-    setFile(f);
+  const file = files.length === 1 ? files[0] : null;
+  const batch = files.length > 1;
+
+  async function selectFiles(list: File[]) {
+    const pdfs = list.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+    if (!pdfs.length) return;
+    setFiles(pdfs);
     setError(null);
     setPageCount(null);
-    if (!f) return;
-    try {
-      const doc = await PDFDocument.load(await f.arrayBuffer());
-      setPageCount(doc.getPageCount());
-    } catch {
-      setError("Could not read this PDF. It may be encrypted or corrupted.");
+    setStarted(false);
+    // Only a single file gets a page count up front — a batch resolves ranges
+    // against each file's own length as it runs.
+    if (pdfs.length === 1) {
+      try {
+        const doc = await PDFDocument.load(await pdfs[0].arrayBuffer());
+        setPageCount(doc.getPageCount());
+      } catch {
+        setError("Could not read this PDF. It may be encrypted or corrupted.");
+      }
     }
   }
 
-  function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    loadFile(e.target.files?.[0] || null);
-  }
-
   useEffect(() => {
-    const f = initialFiles?.find((x) => x.type === "application/pdf");
-    if (f) loadFile(f);
+    if (initialFiles?.length) selectFiles(initialFiles);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialFiles]);
 
   async function extract() {
     if (!file || !pageCount) return;
-    const indices = parseRanges(ranges, pageCount);
-    if (!indices.length) {
+    if (!parseRanges(ranges, pageCount).length) {
       setError(`Enter valid pages between 1 and ${pageCount}, e.g. "1-3, 5".`);
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const src = await PDFDocument.load(await file.arrayBuffer());
-      const out = await PDFDocument.create();
-      const pages = await out.copyPages(src, indices);
-      pages.forEach((p) => out.addPage(p));
-      const bytes = await out.save();
-      const blob = new Blob([bytes.slice().buffer], { type: "application/pdf" });
+      const blob = await extractPages(file, ranges);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = `${file.name.replace(/\.pdf$/i, "")}-pages.pdf`;
@@ -87,14 +76,69 @@ export default function SplitPdf({ initialFiles }: { initialFiles?: File[] }) {
     }
   }
 
+  const processBatch = useCallback(
+    async (f: File): Promise<BatchOutput> => ({
+      blob: await extractPages(f, ranges),
+      name: `${f.name.replace(/\.pdf$/i, "")}-pages.pdf`,
+    }),
+    [ranges]
+  );
+
+  function startBatch() {
+    if (!isRangeSpecValid(ranges)) {
+      setError('Enter the pages to pull out of every file, e.g. "1-3, 5".');
+      return;
+    }
+    setError(null);
+    setStarted(true);
+    setRunToken((t) => t + 1);
+  }
+
   return (
     <div>
       <div className="field">
-        <label>Choose a PDF file</label>
-        <input type="file" accept="application/pdf" onChange={onFile} className="input" />
+        <label>Choose PDF file(s)</label>
+        <input
+          type="file"
+          accept="application/pdf"
+          multiple
+          onChange={(e) => selectFiles(Array.from(e.target.files ?? []))}
+          className="input"
+        />
       </div>
 
-      {pageCount !== null && (
+      {batch && (
+        <>
+          <p style={{ color: "var(--muted)", fontSize: ".9rem" }}>
+            {files.length} PDFs — the same pages are pulled out of each one. Files that are
+            shorter than the range give you whatever pages they do have.
+          </p>
+          <div className="field">
+            <label>Pages to extract from every file (e.g. 1-3, 5)</label>
+            <input
+              className="input"
+              value={ranges}
+              onChange={(e) => setRanges(e.target.value)}
+              placeholder="1-3"
+            />
+          </div>
+          <button className="btn" onClick={startBatch} style={{ marginBottom: 8 }}>
+            {started ? "Re-run with these pages" : `⬇ Extract from ${files.length} PDFs`}
+          </button>
+          {started && (
+            <BatchFileList
+              files={files}
+              process={processBatch}
+              runToken={runToken}
+              zipName="split-pdfs"
+              showSavings={false}
+              onClear={() => { setFiles([]); setStarted(false); }}
+            />
+          )}
+        </>
+      )}
+
+      {!batch && pageCount !== null && (
         <>
           <p style={{ color: "var(--muted)", fontSize: ".9rem" }}>
             This PDF has <strong>{pageCount}</strong> page{pageCount === 1 ? "" : "s"}.
@@ -115,7 +159,7 @@ export default function SplitPdf({ initialFiles }: { initialFiles?: File[] }) {
       )}
 
       {error && <p style={{ color: "#ff6b6b", marginTop: 12 }}>{error}</p>}
-      <p className="privacy-note">🔒 Your PDF is processed in your browser — never uploaded.</p>
+      <p className="privacy-note">🔒 Your PDFs are processed in your browser — never uploaded.</p>
     </div>
   );
 }

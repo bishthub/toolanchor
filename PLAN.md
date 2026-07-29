@@ -128,6 +128,20 @@ a screenshot offers image actions.
 > box), CompressPdf (shared `compressPdf` pipeline), ImageMetadataRemover — each keeps
 > its single-file UX and branches to batch when >1 file is selected. tools.ts copy +
 > intent ALIASES updated; image category intro mentions batch. `dep: fflate`.
+>
+> **Phase 2b (done) — batch across the rest of the PDF set.** Prompted by user
+> feedback asking for "a simple batch queue for the PDF tools". `BatchFileList`
+> extended so `process` may return one output *or many* (multi-output rows download
+> as their own .zip; "Download all" flattens everything) and may report per-file
+> progress on its own row (for slow engines). New shared `lib/pageRanges.ts`
+> (`parseRanges` clamps per file, so one spec fits a whole queue) and `lib/pdfjs.ts`
+> (one worker setup + `extractText`). Batched: RotatePdf, WatermarkPdf,
+> PdfPageNumbers (incl. numbering continuously across the set), SplitPdf,
+> DeletePdfPages (range spec instead of the per-file grid), ProtectPdf, UnlockPdf,
+> PdfToText, PdfToWord, PdfToImages (page-per-file fan-out), OcrPdf (one Tesseract
+> worker reused across the queue). Left single-file by design: OrganizePdf, SignPdf,
+> PdfEditor — page order and signature placement are per-document, so there's no
+> shared setting to batch. MergePdf was already inherently multi-file.
 
 **Goal:** competitors gate batch behind paid plans (server costs); ours is free
 client-side. "Compress 50 images at once — free, no upload" is a headline feature.
