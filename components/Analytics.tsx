@@ -1,12 +1,15 @@
 import Script from "next/script";
+import { TRACKER_ATTRS } from "@/lib/stats";
 
 // Default GA4 measurement ID. Override per-environment with NEXT_PUBLIC_GA_ID
 // (empty string disables GA entirely).
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID ?? "G-PC9WQ6TK92";
 
-// Site analytics. Google Analytics 4 (gtag.js) runs by default; optional
-// privacy-friendly Plausible is layered on when NEXT_PUBLIC_PLAUSIBLE_DOMAIN
-// is set. Both load after interactive so they never block paint or hurt CWV.
+// Site analytics. Umami (self-hosted, cookieless) is served from this domain
+// through /ux/u.js and /ux/api/send (lib/stats.ts) and counts toolanchor.com
+// only. Google Analytics 4 (gtag.js) also runs by default; optional Plausible
+// is layered on when NEXT_PUBLIC_PLAUSIBLE_DOMAIN is set. All load deferred or
+// after interactive so they never block paint or hurt CWV.
 export default function Analytics() {
   const plausibleDomain = process.env.NEXT_PUBLIC_PLAUSIBLE_DOMAIN;
   const plausibleSrc =
@@ -14,6 +17,8 @@ export default function Analytics() {
 
   return (
     <>
+      <script defer {...TRACKER_ATTRS} />
+
       {GA_ID && (
         <>
           <Script
