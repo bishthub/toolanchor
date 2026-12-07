@@ -21,7 +21,7 @@ export default function PrivacyPage() {
       <div className="tool-head">
         <span className="eyebrow">Privacy</span>
         <h1>Privacy Policy</h1>
-        <p className="lede">Last updated: July 2026. The short version: {SITE_NAME} is built privacy-first — your files and text are processed locally in your browser and are not uploaded to our servers.</p>
+        <p className="lede">Last updated: December 2026. The short version: {SITE_NAME} is built privacy-first — your files and text are processed locally in your browser and are not uploaded to our servers.</p>
       </div>
 
       <section className="content-block">
@@ -49,20 +49,38 @@ export default function PrivacyPage() {
       <section className="content-block">
         <h2>Analytics</h2>
         <p className="section-blurb">
-          If analytics are enabled, we use a privacy-friendly, cookieless analytics
-          tool that records aggregate, anonymous usage (page views, referrers,
-          country) with no personal data and no cross-site tracking. We use this only
-          to understand which tools are useful.
+          Two analytics tools load on every page. We use them only to understand
+          which tools are useful. Neither one receives the files or text you
+          process.
+        </p>
+        <p className="section-blurb">
+          <strong>Umami</strong>, which we host ourselves and serve from this
+          domain. It sets no cookies. It records page views, referrers, browser and
+          device type, and an approximate location (country, region, city) worked
+          out from your IP address, and it counts which tool was opened or used.
+        </p>
+        <p className="section-blurb">
+          <strong>Google Analytics 4</strong>, run by Google. It sets cookies
+          (<code>_ga</code> and <code>_ga_PC9WQ6TK92</code>, kept for up to two
+          years) that tell one browser from another across visits. Your browser
+          sends Google the pages you view, which tool was opened or used, your
+          browser and device details and your IP address, which Google uses to
+          estimate your location. Google explains how it handles this data
+          at <a href="https://policies.google.com/technologies/partner-sites" rel="noopener noreferrer" style={{ color: "var(--accent)" }}>policies.google.com/technologies/partner-sites</a>.
+          To stop it, install Google&apos;s <a href="https://tools.google.com/dlpage/gaoptout" rel="noopener noreferrer" style={{ color: "var(--accent)" }}>opt-out add-on</a> or
+          use a content blocker. The tools work the same without it.
         </p>
       </section>
 
       <section className="content-block">
         <h2>Cookies &amp; local storage</h2>
         <p className="section-blurb">
-          We do not use tracking cookies. Some tools store data locally in your
-          browser for your convenience (for example, the Online Notepad saves your
-          note, and your light/dark theme preference is remembered). This data stays
-          on your device and can be cleared at any time via your browser.
+          The site sets the Google Analytics cookies described above, and a
+          <code> NEXT_LOCALE</code> cookie that remembers your language when you
+          switch it. We set no advertising cookies. Some tools store data locally in
+          your browser for your convenience (for example, the Online Notepad saves
+          your note, and your light/dark theme preference is remembered). This data
+          stays on your device and can be cleared at any time via your browser.
         </p>
       </section>
 
@@ -78,8 +96,9 @@ export default function PrivacyPage() {
       <section className="content-block">
         <h2>Your rights &amp; contact</h2>
         <p className="section-blurb">
-          Because we don&apos;t collect personal data through the tools, there is
-          generally nothing for us to access or delete. For any privacy question,
+          The tools themselves collect no personal data, so apart from the
+          analytics described above there is nothing for us to access or delete.
+          For any privacy question,
           contact us at <a href={`mailto:${SITE_EMAIL}`} style={{ color: "var(--accent)" }}>{SITE_EMAIL}</a> or via
           the <Link href="/contact" style={{ color: "var(--accent)" }}>contact page</Link>.
         </p>
